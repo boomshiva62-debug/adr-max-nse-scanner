@@ -204,7 +204,7 @@ def main() -> None:
             "close": float(close.iloc[i]), "adr20_pct": float(adr20.iloc[i]),
             "adr_max20_pct": float(adr_max20.iloc[i]), "adr_max_ratio_pct": float(ratio.iloc[i]),
             "contraction_pct": float(100.0 - ratio.iloc[i]), "rs63": float(ret63),
-            "ret20_pct": float(ret20 * 100), "volume_ratio20": float(vol_ratio) if pd.notna(vol_ratio) else 0.0,
+            "ret20_pct": float(ret20 * 100), "ret63_pct": float(ret63 * 100), "volume_ratio20": float(vol_ratio) if pd.notna(vol_ratio) else 0.0,
             "ema10": float(ema10.iloc[i]), "ema20": float(ema20.iloc[i]), "ema50": float(ema50.iloc[i]),
             "trend_ok": trend, "breakout20": breakout, "base_range10_pct": float(base_range),
             "adr5_pct": float(adr5), "adr_prev10_pct": float(adr_prev10),
@@ -216,7 +216,7 @@ def main() -> None:
     out = pd.DataFrame(rows)
     out["rs_percentile"] = out["rs63"].rank(pct=True) * 100.0
     sector_stats = out[out.sector != "Unclassified"].groupby("sector").agg(
-        sector_return63=("ret20_pct", "mean"), sector_rs63=("rs63", "mean"),
+        sector_return63=("ret63_pct", "mean"), sector_rs63=("rs63", "mean"),
         sector_breadth=("trend_ok", "mean"), sector_members=("symbol", "count")
     )
     sector_stats["sector_rs_rating"] = sector_stats["sector_rs63"].rank(pct=True) * 100.0
