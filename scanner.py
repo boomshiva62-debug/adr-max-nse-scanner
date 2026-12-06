@@ -8,7 +8,7 @@ import yfinance as yf
 
 OUT = Path("site/data")
 OUT.mkdir(parents=True, exist_ok=True)
-BENCH = os.getenv("BENCHMARK_SYMBOL", "^CRSLDX")
+BENCH = os.getenv("BENCHMARK_SYMBOL") or "^CRSLDX"
 NSE_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
 
 def universe():
