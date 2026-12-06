@@ -288,8 +288,8 @@ def main() -> None:
     out["sector_leading"] = out["sector_leading"].fillna(False).astype(bool)
     out["price_ok"] = out["close"] >= 50.0
     out["liquidity_ok"] = out["avg_traded_value_inr"] >= 50_000_000
-    out["adr_max_ok"] = (out["adr20_pct"] >= 4.5) & out["adr_max_ratio_pct"].between(40, 70)
-    out["rs_ok"] = out["rs_percentile"] > 80.0
+    out["adr_max_ok"] = (out["adr20_pct"] >= 4.0) & out["adr_max_ratio_pct"].between(40, 70)
+    out["rs_ok"] = out["rs_percentile"] >= 80.0
     out["contraction_watchlist"] = (
         out.price_ok & out.liquidity_ok & out.adr_max_ok & out.rs_ok &
         out.sector_leading & out.trend_ok & out.established_trend & out.impulse_pullback_setup & out.tight_base
