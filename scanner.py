@@ -309,7 +309,7 @@ def main() -> None:
     sector_stats.reset_index().sort_values("sector_rs_rating", ascending=False).to_csv(OUT / "sector_leadership.csv", index=False)
     (OUT / "scan_meta.txt").write_text(
         f"as_of={out.as_of.max()}\nscanned={len(out)}\nsource=NSE UDiFF CM Bhavcopy\n"
-        f"filters=price>=50;avg_turnover20>=5cr;RS>80;sector_leading;close>EMA10>EMA20>EMA50;EMA50>EMA150>EMA200;rising_EMA50_and_EMA200;close>=30pct_above_52w_low;within_25pct_of_52w_high;prior_impulse>=50pct;pullback=12-30pct;recovery>=50pct;pullback_stabilized;tight_base\n"
+        f"filters=price>=50;avg_turnover20>=5cr;ADR20>=4%;RS>=80;sector_leading;close>EMA10>EMA20>EMA50;EMA50>EMA150>EMA200;rising_EMA50_and_EMA200;close>=30pct_above_52w_low;within_25pct_of_52w_high;prior_impulse>=50pct;pullback=12-30pct;recovery>=50pct;pullback_stabilized;tight_base\n"
         f"trend_method=established Stage-2 template; requires 252 sessions, EMA50>EMA150>EMA200, rising EMA50/EMA200, price >=30% above 52-week low and within 25% of 52-week high\n"
         f"sector_method=classified-stock basket proxy; sector_map in scanner.py\n",
         encoding="utf-8",
