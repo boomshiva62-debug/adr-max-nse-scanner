@@ -178,6 +178,8 @@ def main() -> None:
         ema10 = close.ewm(span=10, adjust=False).mean()
         ema20 = close.ewm(span=20, adjust=False).mean()
         ema50 = close.ewm(span=50, adjust=False).mean()
+        ema150 = close.ewm(span=150, adjust=False).mean()
+        ema200 = close.ewm(span=200, adjust=False).mean()
         avg_volume = d["volume"].shift(1).rolling(20, min_periods=20).mean()
         avg_turnover = d["turnover"].shift(1).rolling(20, min_periods=20).mean()
         prior_high = d["high"].shift(1).rolling(20, min_periods=20).max()
@@ -188,6 +190,25 @@ def main() -> None:
         ret20 = close.iloc[i] / close.iloc[i - 20] - 1.0
         vol_ratio = d["volume"].iloc[i] / avg_volume.iloc[i] if pd.notna(avg_volume.iloc[i]) and avg_volume.iloc[i] > 0 else np.nan
         trend = bool(close.iloc[i] > ema10.iloc[i] > ema20.iloc[i] > ema50.iloc[i])
+        # Established Stage-2 trend template. Require a full 252-session
+        # lookback, long-term EMA alignment, rising long-term averages, and
+        # constructive positioning in the 52-week range.
+        if len(d) >= 252:
+            low_52w = float(d["low"].iloc[-252:].min())
+            high_52w = float(d["high"].iloc[-252:].max())
+            ema200_rising = bool(ema200.iloc[i] > ema200.iloc[i-20])
+            ema50_rising = bool(ema50.iloc[i] > ema50.iloc[i-20])
+            above_52w_low = bool(close.iloc[i] >= low_52w * 1.30)
+            near_52w_high = bool(close.iloc[i] >= high_52w * 0.75)
+            established_trend = bool(
+                close.iloc[i] > ema50.iloc[i] > ema150.iloc[i] > ema200.iloc[i]
+                and ema200_rising and ema50_rising
+                and above_52w_low and near_52w_high
+            )
+        else:
+            low_52w, high_52w = np.nan, np.nan
+            ema200_rising = ema50_rising = above_52w_low = near_52w_high = False
+            established_trend = False
         breakout = bool(close.iloc[i] > prior_high.iloc[i]) if pd.notna(prior_high.iloc[i]) else False
         turnover = float(avg_turnover.iloc[i]) if pd.notna(avg_turnover.iloc[i]) else 0.0
         # Tight base: compact 10-session range, lower recent true range,
@@ -206,7 +227,11 @@ def main() -> None:
             "contraction_pct": float(100.0 - ratio.iloc[i]), "rs63": float(ret63),
             "ret20_pct": float(ret20 * 100), "ret63_pct": float(ret63 * 100), "volume_ratio20": float(vol_ratio) if pd.notna(vol_ratio) else 0.0,
             "ema10": float(ema10.iloc[i]), "ema20": float(ema20.iloc[i]), "ema50": float(ema50.iloc[i]),
-            "trend_ok": trend, "breakout20": breakout, "base_range10_pct": float(base_range),
+            "ema150": float(ema150.iloc[i]), "ema200": float(ema200.iloc[i]),
+            "low_52w": low_52w, "high_52w": high_52w,
+            "ema50_rising": ema50_rising, "ema200_rising": ema200_rising,
+            "above_52w_low_30pct": above_52w_low, "within_25pct_52w_high": near_52w_high,
+            "trend_ok": trend, "established_trend": established_trend, "breakout20": breakout, "base_range10_pct": float(base_range),
             "adr5_pct": float(adr5), "adr_prev10_pct": float(adr_prev10),
             "volume_dryup": bool(vol5 < vol20), "tight_base": tight,
             "avg_traded_value_inr": turnover,
@@ -233,14 +258,15 @@ def main() -> None:
     out["rs_ok"] = out["rs_percentile"] > 80.0
     out["contraction_watchlist"] = (
         out.price_ok & out.liquidity_ok & out.adr_max_ok & out.rs_ok &
-        out.sector_leading & out.trend_ok & out.tight_base
+        out.sector_leading & out.trend_ok & out.established_trend & out.tight_base
     )
     out["breakout_watchlist"] = out.contraction_watchlist & out.breakout20 & (out.volume_ratio20 >= 1.0)
     out["setup_score"] = (
         out.rs_percentile * 0.30 + out["sector_rs_rating"].fillna(0) * 0.20 +
         out.adr20_pct.clip(0, 12) / 12 * 15 +
         (100 - out.adr_max_ratio_pct).clip(0, 60) / 60 * 10 +
-        out.trend_ok.astype(int) * 10 + out.tight_base.astype(int) * 15
+        out.trend_ok.astype(int) * 5 + out.established_trend.astype(int) * 15 +
+        out.tight_base.astype(int) * 15
     )
     out = out.sort_values("setup_score", ascending=False)
     out.to_csv(OUT / "scanner_all.csv", index=False)
@@ -249,7 +275,8 @@ def main() -> None:
     sector_stats.reset_index().sort_values("sector_rs_rating", ascending=False).to_csv(OUT / "sector_leadership.csv", index=False)
     (OUT / "scan_meta.txt").write_text(
         f"as_of={out.as_of.max()}\nscanned={len(out)}\nsource=NSE UDiFF CM Bhavcopy\n"
-        f"filters=price>=50;avg_turnover20>=5cr;RS>80;sector_leading;close>EMA10>EMA20>EMA50;tight_base\n"
+        f"filters=price>=50;avg_turnover20>=5cr;RS>80;sector_leading;close>EMA10>EMA20>EMA50;EMA50>EMA150>EMA200;rising_EMA50_and_EMA200;close>=30pct_above_52w_low;within_25pct_of_52w_high;tight_base\n"
+        f"trend_method=established Stage-2 template; requires 252 sessions, EMA50>EMA150>EMA200, rising EMA50/EMA200, price >=30% above 52-week low and within 25% of 52-week high\n"
         f"sector_method=classified-stock basket proxy; sector_map in scanner.py\n",
         encoding="utf-8",
     )
