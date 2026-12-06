@@ -209,6 +209,35 @@ def main() -> None:
             low_52w, high_52w = np.nan, np.nan
             ema200_rising = ema50_rising = above_52w_low = near_52w_high = False
             established_trend = False
+        # Momentum leg -> meaningful pullback -> recovery/tightening setup.
+        # Find a prior impulse peak 5-60 sessions ago, measure the advance
+        # from the preceding 60-session low, then require a 12-30% pullback
+        # and at least a 50% recovery of that pullback while staying near highs.
+        impulse_pct = pullback_depth_pct = pullback_recovery_pct = np.nan
+        impulse_pullback_setup = False
+        if len(d) >= 252:
+            highs_window = d["high"].iloc[-60:-5]
+            peak_pos = int(np.argmax(highs_window.to_numpy()))
+            peak_idx = len(d) - 60 + peak_pos
+            peak_price = float(d["high"].iloc[peak_idx])
+            prior_start = max(0, peak_idx - 60)
+            impulse_low = float(d["low"].iloc[prior_start:peak_idx + 1].min())
+            pullback_low = float(d["low"].iloc[peak_idx + 1:i + 1].min())
+            impulse_pct = (peak_price / impulse_low - 1.0) * 100.0 if impulse_low > 0 else np.nan
+            pullback_depth_pct = (peak_price - pullback_low) / peak_price * 100.0 if peak_price > 0 else np.nan
+            pullback_recovery_pct = ((float(close.iloc[i]) - pullback_low) / (peak_price - pullback_low) * 100.0
+                                     if peak_price > pullback_low else np.nan)
+            pullback_low_idx = peak_idx + 1 + int(np.argmin(d["low"].iloc[peak_idx + 1:i + 1].to_numpy()))
+            pullback_has_stabilized = bool(i - pullback_low_idx >= 3 and
+                                           float(d["low"].iloc[-5:].min()) > pullback_low * 1.01)
+            impulse_pullback_setup = bool(
+                impulse_pct >= 50.0
+                and 12.0 <= pullback_depth_pct <= 30.0
+                and pullback_recovery_pct >= 50.0
+                and float(close.iloc[i]) >= peak_price * 0.85
+                and float(close.iloc[i]) < peak_price * 1.02
+                and pullback_has_stabilized
+            )
         breakout = bool(close.iloc[i] > prior_high.iloc[i]) if pd.notna(prior_high.iloc[i]) else False
         turnover = float(avg_turnover.iloc[i]) if pd.notna(avg_turnover.iloc[i]) else 0.0
         # Tight base: compact 10-session range, lower recent true range,
@@ -231,7 +260,12 @@ def main() -> None:
             "low_52w": low_52w, "high_52w": high_52w,
             "ema50_rising": ema50_rising, "ema200_rising": ema200_rising,
             "above_52w_low_30pct": above_52w_low, "within_25pct_52w_high": near_52w_high,
-            "trend_ok": trend, "established_trend": established_trend, "breakout20": breakout, "base_range10_pct": float(base_range),
+            "trend_ok": trend, "established_trend": established_trend,
+            "impulse_pct": float(impulse_pct) if pd.notna(impulse_pct) else np.nan,
+            "pullback_depth_pct": float(pullback_depth_pct) if pd.notna(pullback_depth_pct) else np.nan,
+            "pullback_recovery_pct": float(pullback_recovery_pct) if pd.notna(pullback_recovery_pct) else np.nan,
+            "impulse_pullback_setup": impulse_pullback_setup,
+            "breakout20": breakout, "base_range10_pct": float(base_range),
             "adr5_pct": float(adr5), "adr_prev10_pct": float(adr_prev10),
             "volume_dryup": bool(vol5 < vol20), "tight_base": tight,
             "avg_traded_value_inr": turnover,
@@ -258,15 +292,15 @@ def main() -> None:
     out["rs_ok"] = out["rs_percentile"] > 80.0
     out["contraction_watchlist"] = (
         out.price_ok & out.liquidity_ok & out.adr_max_ok & out.rs_ok &
-        out.sector_leading & out.trend_ok & out.established_trend & out.tight_base
+        out.sector_leading & out.trend_ok & out.established_trend & out.impulse_pullback_setup & out.tight_base
     )
     out["breakout_watchlist"] = out.contraction_watchlist & out.breakout20 & (out.volume_ratio20 >= 1.0)
     out["setup_score"] = (
         out.rs_percentile * 0.30 + out["sector_rs_rating"].fillna(0) * 0.20 +
         out.adr20_pct.clip(0, 12) / 12 * 15 +
         (100 - out.adr_max_ratio_pct).clip(0, 60) / 60 * 10 +
-        out.trend_ok.astype(int) * 5 + out.established_trend.astype(int) * 15 +
-        out.tight_base.astype(int) * 15
+        out.trend_ok.astype(int) * 5 + out.established_trend.astype(int) * 10 +
+        out.impulse_pullback_setup.astype(int) * 20 + out.tight_base.astype(int) * 15
     )
     out = out.sort_values("setup_score", ascending=False)
     out.to_csv(OUT / "scanner_all.csv", index=False)
@@ -275,7 +309,7 @@ def main() -> None:
     sector_stats.reset_index().sort_values("sector_rs_rating", ascending=False).to_csv(OUT / "sector_leadership.csv", index=False)
     (OUT / "scan_meta.txt").write_text(
         f"as_of={out.as_of.max()}\nscanned={len(out)}\nsource=NSE UDiFF CM Bhavcopy\n"
-        f"filters=price>=50;avg_turnover20>=5cr;RS>80;sector_leading;close>EMA10>EMA20>EMA50;EMA50>EMA150>EMA200;rising_EMA50_and_EMA200;close>=30pct_above_52w_low;within_25pct_of_52w_high;tight_base\n"
+        f"filters=price>=50;avg_turnover20>=5cr;RS>80;sector_leading;close>EMA10>EMA20>EMA50;EMA50>EMA150>EMA200;rising_EMA50_and_EMA200;close>=30pct_above_52w_low;within_25pct_of_52w_high;prior_impulse>=50pct;pullback=12-30pct;recovery>=50pct;pullback_stabilized;tight_base\n"
         f"trend_method=established Stage-2 template; requires 252 sessions, EMA50>EMA150>EMA200, rising EMA50/EMA200, price >=30% above 52-week low and within 25% of 52-week high\n"
         f"sector_method=classified-stock basket proxy; sector_map in scanner.py\n",
         encoding="utf-8",
