@@ -148,6 +148,23 @@ def load_history() -> pd.DataFrame:
 
 def main() -> None:
     history = load_history()
+    # Practical sector buckets for the more widely traded NSE names. Unmapped
+    # stocks remain visible but cannot pass the leading-sector gate.
+    sector_map = {
+        "RELIANCE":"Energy","ONGC":"Energy","IOC":"Energy","BPCL":"Energy","HPCL":"Energy","GAIL":"Energy","ADANIGREEN":"Energy","NTPC":"Power","POWERGRID":"Power","TATAPOWER":"Power",
+        "HDFCBANK":"Banks","ICICIBANK":"Banks","SBIN":"Banks","AXISBANK":"Banks","KOTAKBANK":"Banks","INDUSINDBK":"Banks","BANKBARODA":"Banks","PNB":"Banks","IDFCFIRSTB":"Banks","FEDERALBNK":"Banks",
+        "BAJFINANCE":"Financials","BAJAJFINSV":"Financials","SHRIRAMFIN":"Financials","CHOLAFIN":"Financials","MUTHOOTFIN":"Financials","SBILIFE":"Insurance","HDFCLIFE":"Insurance","ICICIPRULI":"Insurance",
+        "INFY":"IT","TCS":"IT","HCLTECH":"IT","WIPRO":"IT","TECHM":"IT","LTIM":"IT","PERSISTENT":"IT","COFORGE":"IT","MPHASIS":"IT",
+        "TATASTEEL":"Metals","JSWSTEEL":"Metals","HINDALCO":"Metals","VEDL":"Metals","JINDALSTEL":"Metals","NMDC":"Metals",
+        "MARUTI":"Auto","TATAMOTORS":"Auto","M&M":"Auto","EICHERMOT":"Auto","HEROMOTOCO":"Auto","BAJAJ-AUTO":"Auto","TVSMOTOR":"Auto","ASHOKLEY":"Auto","BOSCHLTD":"Auto",
+        "SUNPHARMA":"Pharma","DRREDDY":"Pharma","CIPLA":"Pharma","DIVISLAB":"Pharma","LUPIN":"Pharma","AUROPHARMA":"Pharma","TORNTPHARM":"Pharma","ZYDUSLIFE":"Pharma",
+        "ITC":"Consumer","HINDUNILVR":"Consumer","NESTLEIND":"Consumer","BRITANNIA":"Consumer","TATACONSUM":"Consumer","DABUR":"Consumer","GODREJCP":"Consumer","VBL":"Consumer","TRENT":"Retail","DMART":"Retail",
+        "LT":"Capital Goods","SIEMENS":"Capital Goods","ABB":"Capital Goods","BEL":"Defence","HAL":"Defence","BHEL":"Capital Goods","CUMMINSIND":"Capital Goods","POLYCAB":"Capital Goods","DIXON":"Electronics",
+        "ULTRACEMCO":"Cement","GRASIM":"Cement","SHREECEM":"Cement","AMBUJACEM":"Cement","ACC":"Cement",
+        "BHARTIARTL":"Telecom","INDUSTOWER":"Telecom",
+        "DLF":"Real Estate","GODREJPROP":"Real Estate","OBEROIRLTY":"Real Estate","PRESTIGE":"Real Estate",
+        "ASIANPAINT":"Chemicals","PIDILITIND":"Chemicals","SRF":"Chemicals","DEEPAKNTR":"Chemicals","UPL":"Agri Inputs","PIIND":"Agri Inputs"
+    }
     rows = []
     for symbol, d in history.groupby("symbol", sort=False):
         d = d.sort_values("date").drop_duplicates("date").reset_index(drop=True)
@@ -158,72 +175,85 @@ def main() -> None:
         adr_max20 = adr20.rolling(20, min_periods=20).max()
         ratio = adr20 / adr_max20 * 100.0
         close = d["close"]
+        ema10 = close.ewm(span=10, adjust=False).mean()
         ema20 = close.ewm(span=20, adjust=False).mean()
-        sma50 = close.rolling(50, min_periods=50).mean()
+        ema50 = close.ewm(span=50, adjust=False).mean()
         avg_volume = d["volume"].shift(1).rolling(20, min_periods=20).mean()
         avg_turnover = d["turnover"].shift(1).rolling(20, min_periods=20).mean()
         prior_high = d["high"].shift(1).rolling(20, min_periods=20).max()
         i = len(d) - 1
-        if pd.isna(adr20.iloc[i]) or pd.isna(adr_max20.iloc[i]) or pd.isna(sma50.iloc[i]):
+        if pd.isna(adr20.iloc[i]) or pd.isna(adr_max20.iloc[i]) or pd.isna(ema50.iloc[i]):
             continue
         ret63 = close.iloc[i] / close.iloc[i - 63] - 1.0
+        ret20 = close.iloc[i] / close.iloc[i - 20] - 1.0
         vol_ratio = d["volume"].iloc[i] / avg_volume.iloc[i] if pd.notna(avg_volume.iloc[i]) and avg_volume.iloc[i] > 0 else np.nan
-        trend = bool(close.iloc[i] > ema20.iloc[i] > sma50.iloc[i])
+        trend = bool(close.iloc[i] > ema10.iloc[i] > ema20.iloc[i] > ema50.iloc[i])
         breakout = bool(close.iloc[i] > prior_high.iloc[i]) if pd.notna(prior_high.iloc[i]) else False
         turnover = float(avg_turnover.iloc[i]) if pd.notna(avg_turnover.iloc[i]) else 0.0
+        # Tight base: compact 10-session range, lower recent true range,
+        # and volume dry-up versus its 20-session baseline.
+        base_range = (d["high"].iloc[-10:].max() / d["low"].iloc[-10:].min() - 1.0) * 100.0
+        adr5 = daily_range.iloc[-5:].mean()
+        adr_prev10 = daily_range.iloc[-15:-5].mean()
+        vol5 = d["volume"].iloc[-5:].mean()
+        vol20 = d["volume"].iloc[-20:].mean()
+        tight = bool(base_range <= 12.0 and adr5 < adr_prev10 and vol5 < vol20)
         rows.append({
-            "symbol": symbol,
+            "symbol": symbol, "sector": sector_map.get(symbol, "Unclassified"),
             "as_of": d["date"].iloc[i].strftime("%Y-%m-%d"),
-            "adr20_pct": float(adr20.iloc[i]),
-            "adr_max20_pct": float(adr_max20.iloc[i]),
-            "adr_max_ratio_pct": float(ratio.iloc[i]),
-            "contraction_pct": float(100.0 - ratio.iloc[i]),
-            "rs63": float(ret63),
-            "volume_ratio20": float(vol_ratio) if pd.notna(vol_ratio) else 0.0,
-            "trend_ok": trend,
-            "breakout20": breakout,
+            "close": float(close.iloc[i]), "adr20_pct": float(adr20.iloc[i]),
+            "adr_max20_pct": float(adr_max20.iloc[i]), "adr_max_ratio_pct": float(ratio.iloc[i]),
+            "contraction_pct": float(100.0 - ratio.iloc[i]), "rs63": float(ret63),
+            "ret20_pct": float(ret20 * 100), "volume_ratio20": float(vol_ratio) if pd.notna(vol_ratio) else 0.0,
+            "ema10": float(ema10.iloc[i]), "ema20": float(ema20.iloc[i]), "ema50": float(ema50.iloc[i]),
+            "trend_ok": trend, "breakout20": breakout, "base_range10_pct": float(base_range),
+            "adr5_pct": float(adr5), "adr_prev10_pct": float(adr_prev10),
+            "volume_dryup": bool(vol5 < vol20), "tight_base": tight,
             "avg_traded_value_inr": turnover,
         })
-
     if not rows:
         raise RuntimeError("No symbols had sufficient bhavcopy history for indicators")
     out = pd.DataFrame(rows)
     out["rs_percentile"] = out["rs63"].rank(pct=True) * 100.0
+    sector_stats = out[out.sector != "Unclassified"].groupby("sector").agg(
+        sector_return63=("ret20_pct", "mean"), sector_rs63=("rs63", "mean"),
+        sector_breadth=("trend_ok", "mean"), sector_members=("symbol", "count")
+    )
+    sector_stats["sector_rs_rating"] = sector_stats["sector_rs63"].rank(pct=True) * 100.0
+    sector_stats["sector_leading"] = (
+        (sector_stats["sector_rs_rating"] >= 70) &
+        (sector_stats["sector_breadth"] >= 0.50) &
+        (sector_stats["sector_members"] >= 3)
+    )
+    out = out.join(sector_stats[["sector_rs_rating", "sector_breadth", "sector_members", "sector_leading"]], on="sector")
+    out["sector_leading"] = out["sector_leading"].fillna(False).astype(bool)
+    out["price_ok"] = out["close"] >= 50.0
+    out["liquidity_ok"] = out["avg_traded_value_inr"] >= 50_000_000
+    out["adr_max_ok"] = (out["adr20_pct"] >= 4.5) & out["adr_max_ratio_pct"].between(40, 70)
+    out["rs_ok"] = out["rs_percentile"] > 80.0
     out["contraction_watchlist"] = (
-        (out.adr20_pct >= 4.5)
-        & out.adr_max_ratio_pct.between(40, 70)
-        & (out.rs63 > 0)
-        & (out.rs_percentile >= 70)
-        & out.trend_ok
-        & (out.avg_traded_value_inr >= 50_000_000)
+        out.price_ok & out.liquidity_ok & out.adr_max_ok & out.rs_ok &
+        out.sector_leading & out.trend_ok & out.tight_base
     )
-    out["breakout_watchlist"] = (
-        out.contraction_watchlist & out.breakout20 & (out.volume_ratio20 >= 1.0)
-    )
+    out["breakout_watchlist"] = out.contraction_watchlist & out.breakout20 & (out.volume_ratio20 >= 1.0)
     out["setup_score"] = (
-        out.rs_percentile * 0.35
-        + out.adr20_pct.clip(0, 12) / 12 * 20
-        + (100 - out.adr_max_ratio_pct).clip(0, 60) / 60 * 15
-        + out.trend_ok.astype(int) * 15
-        + out.breakout20.astype(int) * 15
+        out.rs_percentile * 0.30 + out["sector_rs_rating"].fillna(0) * 0.20 +
+        out.adr20_pct.clip(0, 12) / 12 * 15 +
+        (100 - out.adr_max_ratio_pct).clip(0, 60) / 60 * 10 +
+        out.trend_ok.astype(int) * 10 + out.tight_base.astype(int) * 15
     )
     out = out.sort_values("setup_score", ascending=False)
     out.to_csv(OUT / "scanner_all.csv", index=False)
     out[out.contraction_watchlist].to_csv(OUT / "contraction_watchlist.csv", index=False)
     out[out.breakout_watchlist].to_csv(OUT / "breakout_watchlist.csv", index=False)
+    sector_stats.reset_index().sort_values("sector_rs_rating", ascending=False).to_csv(OUT / "sector_leadership.csv", index=False)
     (OUT / "scan_meta.txt").write_text(
-        f"as_of={out.as_of.max()}\n"
-        f"scanned={len(out)}\n"
-        f"source=NSE UDiFF CM Bhavcopy\n"
-        f"rs_method=63-session cross-sectional percentile\n",
+        f"as_of={out.as_of.max()}\nscanned={len(out)}\nsource=NSE UDiFF CM Bhavcopy\n"
+        f"filters=price>=50;avg_turnover20>=5cr;RS>80;sector_leading;close>EMA10>EMA20>EMA50;tight_base\n"
+        f"sector_method=classified-stock basket proxy; sector_map in scanner.py\n",
         encoding="utf-8",
     )
-    print(
-        f"Scan complete: {len(out)} symbols; "
-        f"{int(out.contraction_watchlist.sum())} contraction; "
-        f"{int(out.breakout_watchlist.sum())} breakout; "
-        f"session {out.as_of.max()}"
-    )
+    print(f"Scan complete: {len(out)} symbols; {int(out.contraction_watchlist.sum())} tight-base candidates; {int(out.breakout_watchlist.sum())} breakout candidates; session {out.as_of.max()}")
 
 
 if __name__ == "__main__":
