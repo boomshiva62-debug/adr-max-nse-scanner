@@ -1,10 +1,10 @@
-name: ADR Max NSE EOD Scan and Pages
+name: ADR Max NSE Bhavcopy EOD Scan and Pages
 on:
   push:
     branches: [main]
   workflow_dispatch:
   schedule:
-    - cron: "45 12 * * 1-5"
+    - cron: "30 13 * * 1-5"
 permissions:
   contents: read
   pages: write
@@ -15,13 +15,20 @@ concurrency:
 jobs:
   scan-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Restore NSE bhavcopy history cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/bhavcopy
+          key: nse-bhavcopy-v1-${{ github.run_id }}
+          restore-keys: |
+            nse-bhavcopy-v1-
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Set up Python
@@ -29,10 +36,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install scanner dependencies
-        run: python -m pip install --upgrade pip pandas numpy yfinance requests
-      - name: Run full NSE EOD scan
-        env:
-          BENCHMARK_SYMBOL: ${{ vars.BENCHMARK_SYMBOL }}
+        run: python -m pip install --upgrade pip pandas numpy requests
+      - name: Run NSE bhavcopy scanner
         run: python scanner.py
       - name: Assemble Pages site
         run: |
@@ -40,6 +45,7 @@ jobs:
           cp index.html site/index.html
           test -s site/data/scanner_all.csv
           echo "Scanner data rows: $(($(wc -l < site/data/scanner_all.csv)-1))"
+          cat site/data/scan_meta.txt
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
